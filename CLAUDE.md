@@ -2,7 +2,7 @@
 
 ## Visão Geral
 
-Módulo de repositório salarial. Armazena e exibe dados salariais dos colaboradores com acesso restrito. Suporta importação em massa via documento (PDF/planilha), além de cadastro manual.
+Módulo de pesquisas salariais de mercado. Exibe como o mercado remunera os cargos cadastrados no organograma da empresa, com base em pesquisas externas (ex: Robert Half). Organizado por percentil (P25/P50/P75/P90). Suporta importação via PDF e cadastro manual por percentil.
 
 ---
 
@@ -10,69 +10,73 @@ Módulo de repositório salarial. Armazena e exibe dados salariais dos colaborad
 
 | Arquivo | Descrição |
 |---------|-----------|
-| `src/pages/Salarios.tsx` | Página principal — tabela salarial com filtros e ações |
-| `src/components/salarios/SalarioForm.tsx` | Formulário (Dialog) para criar/editar registro salarial individual |
-| `src/components/salarios/ImportDocumentDialog.tsx` | Dialog para importação em massa via upload de documento |
-| `src/hooks/useSalarios.ts` | CRUD de `pdi_salarios` via React Query |
+| `src/pages/Salarios.tsx` | Página principal — tabela de pesquisas com filtro por fonte e colunas de percentil |
+| `src/components/salarios/SalarioForm.tsx` | Formulário (Dialog) para criar/editar registro com campos P25/P50/P75/P90 |
+| `src/components/salarios/ImportDocumentDialog.tsx` | Dialog para importação via PDF — upload para Storage, extração via Edge Function |
+| `src/hooks/useSalarios.ts` | Hooks: `useSalarios` (tabela legada) e `useSalariosPesquisa` (nova tabela de percentis) |
 
 ---
 
 ## Contexto Técnico
 
-### Tabela Envolvida
+### Tabelas Envolvidas
 
 | Tabela | Descrição |
 |--------|-----------|
-| `pdi_salarios` | Registro salarial — campos: `colaborador_id`, `salario_base`, `cargo`, `data_vigencia`, `observacoes` |
+| `pdi_salarios_pesquisa` | Pesquisas salariais — `cargo`, `fonte`, `ano`, `p25`, `p50`, `p75`, `p90` |
+| `pdi_salarios` | Tabela legada (mantida para histórico, sem novas escritas via UI) |
 
 ### Controle de Acesso
 
-Acesso restrito a dois roles:
 - `admin_geral` — acesso total (leitura, criação, edição, exclusão)
-- `admin_ceo` — acesso total
+- `admin_ceo` — somente leitura
+- Outros roles não têm acesso à rota `/app/salarios`
 
-Todos os outros roles (`admin_diretor`, `gerente`) **não têm acesso** a esta rota. A rota `/app/salarios` deve ser ocultada no sidebar e bloqueada via `ProtectedRoute` para roles sem permissão.
+### Fluxo de Importação via PDF
 
-### Padrão de Importação em Massa
-
-O fluxo de `ImportDocumentDialog` segue três etapas:
-
-1. **Upload**: usuário faz upload de documento (PDF ou planilha Excel/CSV)
-2. **Parse**: cliente processa o documento e extrai array de registros salariais
-3. **Insert**: registros são inseridos em batch na tabela `pdi_salarios` via `supabase.from('pdi_salarios').insert(records)`
-
-```ts
-// Exemplo de insert em batch
-const { error } = await supabase
-  .from('pdi_salarios')
-  .insert(parsedRecords)
+```
+1. Browser → supabase.storage.upload(PDF) → bucket "salary-documents"
+2. Browser → Edge Function "parse-document" { mode: "salarios", storagePath, fonte, ano, cargos }
+3. Edge Function → baixa PDF do Storage → extrai texto com pdf-parse
+4. Edge Function → divide em batches (~32k chars) → Promise.all → OpenAI gpt-4o-mini
+5. OpenAI retorna { cargo, p25, p50, p75, p90 } por cargo
+6. Edge Function → agrega resultados → deleta arquivo do Storage
+7. Retorna { salarios: [{ cargo, p25, p50, p75, p90 }] }
+8. Frontend exibe preview → usuário confirma → INSERT em pdi_salarios_pesquisa
 ```
 
-O parse acontece no cliente (sem backend API) — usar bibliotecas como `xlsx` para planilhas ou `pdf-parse` para PDFs quando disponíveis.
+### Edge Function
+
+- Nome: `parse-document` (modo `"salarios"`)
+- Bucket: `salary-documents` (privado, PDFs apenas, 50MB max)
+- A `cargos` list vem dos colaboradores cadastrados em `pdi_colaboradores`
 
 ---
 
 ## Imports
 
 ```ts
-import { useSalarios } from '@salarios/hooks/useSalarios'
+// No modo delegado (via orquestrador pai)
+import { useSalariosPesquisa, SalarioPesquisa } from '@salarios/hooks/useSalarios'
 import SalarioForm from '@salarios/components/salarios/SalarioForm'
 import ImportDocumentDialog from '@salarios/components/salarios/ImportDocumentDialog'
+
+// No modo standalone, usar alias @/ apontando para src/
 ```
 
 ---
 
 ## Restrições
 
-1. **Acesso restrito**: nunca expor dados de `pdi_salarios` para roles sem permissão — RLS garante no banco, mas a UI também deve ocultar
-2. **Sem API backend**: todo processamento de documento acontece no cliente
-3. **Histórico salarial**: cada colaborador pode ter múltiplos registros com datas de vigência diferentes — não sobrescrever registros anteriores
-4. **Dados sensíveis**: não logar ou exibir salários em mensagens de erro ou toasts de forma detalhada
+1. **Acesso restrito**: RLS garante no banco; UI deve ocultar para roles sem permissão
+2. **Não alterar `pdi_salarios`**: tabela legada — não fazer novas escritas via UI
+3. **Percentis opcionais**: ao menos um percentil é obrigatório no formulário manual; nulls exibidos como "—"
+4. **Arquivo temporário**: PDF é deletado do Storage após processamento pela Edge Function
 
 ---
 
 ## Modo Standalone vs Delegado
 
-**Standalone**: clonar para trabalhar no repositório salarial de forma isolada. Requer credenciais com role `admin_geral` ou `admin_ceo` para acessar os dados via Supabase.
+**Standalone**: clonar para trabalhar no módulo isoladamente. Requer credenciais com role `admin_geral` ou `admin_ceo`. Em standalone, substituir imports `@salarios/*` e `@core/*` por `@/` apontando para `src/`.
 
-**Delegado**: o orquestrador injeta este módulo ao coordenar tarefas que relacionem salários com dados de colaboradores (organograma) ou benefícios.
+**Delegado**: o orquestrador injeta identidade de sub-agente em runtime. Imports `@salarios/*` e `@core/*` resolvidos pelo Vite do repositório pai.
