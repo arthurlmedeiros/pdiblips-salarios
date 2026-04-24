@@ -10,7 +10,11 @@ export interface SalarioPesquisa {
   p25: number | null;
   p50: number | null;
   p75: number | null;
-  p90: number | null;
+  tipo: string | null;
+  nivel: string | null;
+  outros_nomes: string | null;
+  bonus_tipico: string | null;
+  mercado_referencia: string | null;
   created_at: string;
 }
 

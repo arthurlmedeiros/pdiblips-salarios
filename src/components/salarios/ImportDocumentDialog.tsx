@@ -92,14 +92,14 @@ const ImportDocumentDialog = ({ open, onOpenChange, onImport }: ImportDocumentDi
 
       const anoNum = ano ? Number(ano) : null;
       const salarios: ExtractedSalario[] = (data?.salarios ?? []).map(
-        (s: { cargo: string; p25: number | null; p50: number | null; p75: number | null; p90: number | null }) => ({
+        (s: { cargo: string; p25: number | null; p50: number | null; p75: number | null }) => ({
           cargo: s.cargo,
           fonte: fonte.trim(),
           ano: anoNum,
           p25: s.p25 ?? null,
           p50: s.p50 ?? null,
           p75: s.p75 ?? null,
-          p90: s.p90 ?? null,
+          tipo: null, nivel: null, outros_nomes: null, bonus_tipico: null, mercado_referencia: null,
           selected: true,
         })
       );
@@ -218,10 +218,9 @@ const ImportDocumentDialog = ({ open, onOpenChange, onImport }: ImportDocumentDi
                       />
                     </TableHead>
                     <TableHead>Cargo</TableHead>
-                    <TableHead className="text-right">P25</TableHead>
-                    <TableHead className="text-right">P50</TableHead>
-                    <TableHead className="text-right">P75</TableHead>
-                    <TableHead className="text-right">P90</TableHead>
+                    <TableHead className="text-right">Mínimo (P25°)</TableHead>
+                    <TableHead className="text-right">Médio (P50°)</TableHead>
+                    <TableHead className="text-right">Máximo (P75°)</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -234,7 +233,6 @@ const ImportDocumentDialog = ({ open, onOpenChange, onImport }: ImportDocumentDi
                       <TableCell className="text-right text-sm tabular-nums">{formatBRL(r.p25)}</TableCell>
                       <TableCell className="text-right text-sm tabular-nums">{formatBRL(r.p50)}</TableCell>
                       <TableCell className="text-right text-sm tabular-nums">{formatBRL(r.p75)}</TableCell>
-                      <TableCell className="text-right text-sm tabular-nums">{formatBRL(r.p90)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
